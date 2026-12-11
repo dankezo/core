@@ -81,6 +81,15 @@ CAVP byte-oriented response files, from
   SHA-256 of archive `cd07701af2e47f5cc889d642528b4bf11f8b6eb55797c7307a96828ed8d8fc8c`.
   Cases used: `SHA3_256ShortMsg.rsp` `Len = 0, 24, 448, 1088`
   (1088 bits = the 136-byte Keccak rate boundary).
+- `shakebytetestvectors.zip`,
+  SHA-256 of archive `debfebc3157b3ceea002b84ca38476420389a3bf7e97dc5f53ea4689a16de4c7`.
+  Cases used, all from the `[Outputlen = 256]` section to match this
+  harness's 32-byte SHAKE256 output: `SHAKE256ShortMsg.rsp`
+  `Len = 0, 24, 448, 1088` (1088 bits = the 136-byte Keccak rate
+  boundary) and `SHAKE256LongMsg.rsp` `Len = 2184`. These CAVP rows
+  replaced the ACVP `SHAKE-256-1.0` sample rows (`isSample = true`
+  upstream) used in an earlier revision of this PR, so SHAKE256
+  official coverage no longer depends on a sample vector set.
 
 ACVP demo vector sets, `usnistgov/ACVP-Server` pinned at commit
 `c719d09ba78c58c8a2083f0967c23fafb2e088bc`, files
@@ -90,11 +99,10 @@ ACVP demo vector sets, `usnistgov/ACVP-Server` pinned at commit
 - `SHA2-256-1.0`: `tcId = 62` (len 1720), `tcId = 131` (len 2048),
   `tcId = 339` (len 4096).
 - `SHA3-256-2.0`: `tcId = 843` (len 24), `tcId = 1191` (len 1088).
-- `SHAKE-256-1.0` (sample vector set, `isSample = true` upstream):
-  `tcId = 1148` (len 0), `tcId = 24` (len 24), `tcId = 448` (len 448),
-  all with `outLen = 256` to match this harness's 32-byte SHAKE256
-  output. SHAKE256 has no byte-oriented CAVP `.rsp` set in the archives
-  above, so its official rows come from ACVP only.
+SHAKE256 rows come from the CAVP `shakebytetestvectors.zip` archive
+above, not ACVP: the only public ACVP SHAKE set is a sample set
+(`isSample = true`), which this harness deliberately does not cite as
+official coverage.
 
 Everything else in the KAT table is a repo-specific fixture: the
 all-`a` 136 / 144 / 176-byte header-length rows and the SHA3-256 /

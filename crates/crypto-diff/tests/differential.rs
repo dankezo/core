@@ -153,13 +153,14 @@ fn unhex_vec(s: &str) -> Vec<u8> {
 /// `crates/crypto-diff/README.md` ("Fixture provenance"):
 ///
 /// - CAVP byte-oriented response files inside `shabytetestvectors.zip`
-///   (SHA-256) and `sha-3bytetestvectors.zip` (SHA3-256), identified by
-///   file name and `Len` (message length in bits; the `Len = 0` case has
-///   an empty message, written `Msg = 00` in the `.rsp` file).
+///   (SHA-256), `sha-3bytetestvectors.zip` (SHA3-256) and
+///   `shakebytetestvectors.zip` (SHAKE256, `[Outputlen = 256]` section,
+///   matching this harness's 32-byte output), identified by file name
+///   and `Len` (message length in bits; the `Len = 0` case has an empty
+///   message, written `Msg = 00` in the `.rsp` file).
 /// - ACVP demo vector sets in `usnistgov/ACVP-Server` at the pinned
 ///   commit, identified by algorithm directory, `tgId` and `tcId`
-///   (`len` / `outLen` in bits). SHAKE256 rows use `outLen = 256` to
-///   match this harness's 32-byte output.
+///   (`len` / `outLen` in bits).
 ///
 /// (case ID, message hex, expected digest hex)
 const SHA256_OFFICIAL: &[(&str, &str, &str)] = &[
@@ -236,16 +237,29 @@ const SHA3_256_OFFICIAL: &[(&str, &str, &str)] = &[
 ];
 
 const SHAKE256_OFFICIAL: &[(&str, &str, &str)] = &[
-    ("ACVP SHAKE-256-1.0 tgId=1 tcId=24 len=24 outLen=256",
-     concat!("50840f"),
-     "2a607a4d7c2e39e090451db2f6d429e26ac536453810fb1b11198a4a4e7037c2"),
-    ("ACVP SHAKE-256-1.0 tgId=1 tcId=448 len=448 outLen=256",
-     concat!("d5b3c3662390b3b819f550a9033018e4b72127c69ec8c23904f58ce78809ff147666364cf2d60bb35a47a838c995d793",
-             "38339cb84233990c"),
-     "77ed2c0e0c1481e748ccb870697de2e707351ca526c7020f220bf63e434a0a5e"),
-    ("ACVP SHAKE-256-1.0 tgId=1 tcId=1148 len=0 outLen=256",
+    ("shakebytetestvectors/SHAKE256ShortMsg.rsp Len = 0",
      concat!(""),
      "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"),
+    ("shakebytetestvectors/SHAKE256ShortMsg.rsp Len = 24",
+     concat!("21eda6"),
+     "f7d02b4512be5ddcc25d148c71664dfd34e16abea26d6e7287f45e08ed6fcd87"),
+    ("shakebytetestvectors/SHAKE256ShortMsg.rsp Len = 448",
+     concat!("3576bcbb7499eaa88ee7700ac760d69ff359b3f08b376630007807664ff39ecfd660927d661a644599249cd8666a0430",
+             "f24a152ea953af81"),
+     "fb92e619de40ab1be9a9237f7ca19c6c3399437782c9b5037c71787aca864118"),
+    ("shakebytetestvectors/SHAKE256ShortMsg.rsp Len = 1088",
+     concat!("d8f12b97f81d47aebbfb7314ff04172cf2be71c3778e238bcccdeecb691fbd542b00e5b7b1a0abb507f107f781fea700",
+             "ea7e375fdea9e029754a0ea62216774bda3c59e8783d022360fe9625621c0d93e27f7bc03632942150716f019d048a75",
+             "2ccc0f93139c55df0f4aaa066a0550cf22e8c54e47d0475ba56b9842a392ffbc6bd98f1e4b64abd1"),
+     "e2e1c432dd07c2ee89a78f31211c92eeb5306c4fa4db93c4e5cd43080d6079e4"),
+    ("shakebytetestvectors/SHAKE256LongMsg.rsp Len = 2184",
+     concat!("dc5a100fa16df1583c79722a0d72833d3bf22c109b8889dbd35213c6bfce205813edae3242695cfd9f59b9a1c203c1b7",
+             "2ef1a5423147cb990b5316a85266675894e2644c3f9578cebe451a09e58c53788fe77a9e850943f8a275f830354b0593",
+             "a762bac55e984db3e0661eca3cb83f67a6fb348e6177f7dee2df40c4322602f094953905681be3954fe44c4c902c8f6b",
+             "ba565a788b38f13411ba76ce0f9f6756a2a2687424c5435a51e62df7a8934b6e141f74c6ccf539e3782d22b5955d3baf",
+             "1ab2cf7b5c3f74ec2f9447344e937957fd7f0bdfec56d5d25f61cde18c0986e244ecf780d6307e313117256948d4230e",
+             "bb9ea62bb302cfe80d7dfebabc4a51d7687967ed5b416a139e974c005fff507a96"),
+     "2bac5716803a9cda8f9e84365ab0a681327b5ba34fdedfb1c12e6e807f45284b"),
 ];
 
 #[test]

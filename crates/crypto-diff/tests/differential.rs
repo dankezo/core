@@ -1,9 +1,20 @@
 //! Differential + known-answer tests for the hash admission gate (#79).
 //!
-//! KAT digests below are the published NIST values (FIPS 180-4 SHA-256 and
-//! FIPS 202 SHA3-256 / SHAKE256 examples, including the 56-byte NIST message
-//! and the 1,000,000 x 'a' long-message vectors), cross-checked against an
-//! independent implementation before being pinned here.
+//! Fixture provenance is split into two explicitly labelled groups; see
+//! "Fixture provenance" in `crates/crypto-diff/README.md` for the pinned
+//! upstream files, archive hashes and case IDs:
+//!
+//! 1. Official NIST vectors (`official_nist_vectors_all_implementations`):
+//!    verbatim CAVP `.rsp` cases and ACVP `tgId`/`tcId` cases for SHA-256,
+//!    SHA3-256 and SHAKE256 (32-byte output). These are the rows that count
+//!    as official standardized-primitive coverage for section 8(b).
+//! 2. Repo-specific fixtures (`known_answer_vectors_all_implementations`):
+//!    the all-`a` header-length rows (136 / 144 / 176 bytes) and the
+//!    SHA3-256 / SHAKE256 digests of the FIPS 180-4 example inputs are NOT
+//!    official NIST cases. Their digests were computed and cross-checked
+//!    across every implementation here plus an independent implementation
+//!    before being pinned. Only the SHA-256 column of the `abc`, 56-byte
+//!    and 1,000,000 x `a` rows is a published FIPS 180-4 example value.
 
 use crypto_diff::*;
 
@@ -33,9 +44,14 @@ fn unhex(s: &str) -> [u8; 32] {
     out
 }
 
-/// (input, sha256, sha3-256, shake256-32) known-answer rows. Boundary rows
+/// Repo-specific (input, sha256, sha3-256, shake256-32) fixture rows, NOT
+/// official NIST cases except the SHA-256 column of the `abc`, 56-byte and
+/// 1,000,000 x `a` rows (FIPS 180-4 examples). The all-`a` boundary rows
 /// cover the 136-byte Keccak rate, the 144-byte baseline header and the
-/// 176-byte MMR-header candidate from #72.
+/// 176-byte MMR-header candidate from #72; they exist to pin header-length
+/// behaviour, and are labelled repo fixtures so they are never mistaken
+/// for CAVP/ACVP coverage. Official cases live in the `*_OFFICIAL` tables
+/// below.
 fn kat_rows() -> Vec<(Vec<u8>, &'static str, &'static str, &'static str)> {
     vec![
         (
@@ -121,6 +137,137 @@ fn known_answer_vectors_all_implementations() {
             shake256_32_rustcrypto(&input),
             unhex(shake),
             "rustcrypto shake256 len={len}"
+        );
+    }
+}
+
+fn unhex_vec(s: &str) -> Vec<u8> {
+    assert_eq!(s.len() % 2, 0);
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+/// Official NIST known-answer cases, copied verbatim (message hex and
+/// expected digest) from the pinned upstream files documented in
+/// `crates/crypto-diff/README.md` ("Fixture provenance"):
+///
+/// - CAVP byte-oriented response files inside `shabytetestvectors.zip`
+///   (SHA-256) and `sha-3bytetestvectors.zip` (SHA3-256), identified by
+///   file name and `Len` (message length in bits; the `Len = 0` case has
+///   an empty message, written `Msg = 00` in the `.rsp` file).
+/// - ACVP demo vector sets in `usnistgov/ACVP-Server` at the pinned
+///   commit, identified by algorithm directory, `tgId` and `tcId`
+///   (`len` / `outLen` in bits). SHAKE256 rows use `outLen = 256` to
+///   match this harness's 32-byte output.
+///
+/// (case ID, message hex, expected digest hex)
+const SHA256_OFFICIAL: &[(&str, &str, &str)] = &[
+    ("shabytetestvectors/SHA256ShortMsg.rsp Len = 0",
+     concat!(""),
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("shabytetestvectors/SHA256ShortMsg.rsp Len = 24",
+     concat!("b4190e"),
+     "dff2e73091f6c05e528896c4c831b9448653dc2ff043528f6769437bc7b975c2"),
+    ("shabytetestvectors/SHA256ShortMsg.rsp Len = 448",
+     concat!("2d52447d1244d2ebc28650e7b05654bad35b3a68eedc7f8515306b496d75f3e73385dd1b002625024b81a02f2fd6dffb",
+             "6e6d561cb7d0bd7a"),
+     "cfb88d6faf2de3a69d36195acec2e255e2af2b7d933997f348e09f6ce5758360"),
+    ("shabytetestvectors/SHA256LongMsg.rsp Len = 1304",
+     concat!("451101250ec6f26652249d59dc974b7361d571a8101cdfd36aba3b5854d3ae086b5fdd4597721b66e3c0dc5d8c606d96",
+             "57d0e323283a5217d1f53f2f284f57b85c8a61ac8924711f895c5ed90ef17745ed2d728abd22a5f7a13479a462d71b56",
+             "c19a74a40b655c58edfe0a188ad2cf46cbf30524f65d423c837dd1ff2bf462ac4198007345bb44dbb7b1c861298cdf61",
+             "982a833afc728fae1eda2f87aa2c9480858bec"),
+     "3c593aa539fdcdae516cdf2f15000f6634185c88f505b39775fb9ab137a10aa2"),
+    ("ACVP SHA2-256-1.0 tgId=1 tcId=62 len=1720",
+     concat!("68b503e0ee0ccdc55a72b3f98ae78759a4472d6d73c2112467bedf5407d0b4706640ac6aa3d8d6a4e106376d74887634",
+             "b6ac143d2463ba1420a7b8c4b0afcb92e02781011b3d05b98452d02dd631cb20839003d2629598e842c8a8a8925af6b2",
+             "330e9f3fa8fac4b97f77d2bc4bfcddc8504b1fa762ffa180672afbe0f78431570e1c2ab4f91b6ba23765d20416ff123d",
+             "a89f2cc4b205cf5ec2995b149cfb1f517be9bc5e3a85677d0fd1ac315e6419c23e98dc16d5ad40cb7a643961987b74e3",
+             "96306830c151d584b60271f3d04ac3fcfaf38f11dfb682"),
+     "a6e096febe98044d9a502757b2a1aad1d33d3d5aab0593651bf27210db8b64bb"),
+    ("ACVP SHA2-256-1.0 tgId=1 tcId=131 len=2048",
+     concat!("5a2ad781d505d451b78b900b2a38ff03764d1d9f6fc9f4a9248f1309cb2f01f227f6f3d0ca3c924e86de09b937484ffb",
+             "00d1b2cc24544b4dfaa2be67545b30c145c8537a33ffd5291941f4ba16ef4ce2f76765fbf046ba7a7026d0a065ac907b",
+             "981fa8832a466365cda212dfcfbb74cb422313e4d6c9e0ed4c7ec19665a3cb2c21c4768bba8f050b4c3bc4d03307f931",
+             "bd364331d8b2400faa62133051afa1927346e6c9ed32018654ec9616d88b505fae124607353f72088e63bdbb155af7e2",
+             "529c5c8466a744033d79704abace72671e288a4892f32fd0ca4d7031353effc53650e54af36f87395bd8fa650f3c55fe",
+             "95f2fa14202e3337e750f3eee09fdc38"),
+     "e60655a52e72498c76a955a552925c9e0ad4886e50f020558e048d3c07d061d4"),
+    ("ACVP SHA2-256-1.0 tgId=1 tcId=339 len=4096",
+     concat!("6451d6ff77ab2eaead6cce2c805167088161873bcf3fca224b109b32f4cbb506273deba23a5663c1038dc2f47a0e6099",
+             "a429b21ddcb91950f41055da6d313b6f61483be0eb0c32337f64f4e98fbf32a0ea08632f3a164f621dd6af6c8ae226f7",
+             "7651b3adaf4ba10859ed332c1c3726a37ddfbd9329b2c114f6ea2b8c158c21b3901021b563b080a89c8de2fb2a454d49",
+             "63c5f9ab96b6089707165d30f33d953be95e7269818a69768b534a314ac82a541b1fcaabc80a11027aa23fcc260cfce6",
+             "be2cc4559968682e70c1b6a8b9823a47e2843cf0245468adb40bd2e9b8da3841fb03b3840f0dd8570fefff30b8c60e4c",
+             "8cf8a65f4df8e971b0d36372c0781d70f26e6ec7cfc63f89e38ae80ec51981177e9361d54a2bb06acb824a4f96bce2f8",
+             "fdc54a3ade8ce0edcef18afe62b5f4fb23fa2ea3701b363da84c54afb40d7a6e884bc3ba14a511ad36d1f0806859b71f",
+             "32fe5d112b6a43c1805fdff03917bfbf72f3571ad527fa800b590eb3dcb69c873c8ec673cdec61e06598e10e251d0644",
+             "85cd3604e1f4aef9722afe8c4ba959626e040d405c458ca9f7380e83206caa0ae6595c35180a8c4acf22b95995591873",
+             "1c027bd027ed9ee2024f0e6d3e7d1c2b8394e6631d7564e9d5352efa278ff806a64c013c982e9eccbd7aab7cf36180fd",
+             "1de1e88e5fbfc01d3e14fec6ba5b5caecc02cfbe7b390d6c224623de93a3fdd4"),
+     "e7d1d8ea47d371aff510e62b8b70295b46d421e070df70a84563b1fd33871887"),
+];
+
+const SHA3_256_OFFICIAL: &[(&str, &str, &str)] = &[
+    ("SHA3_256ShortMsg.rsp Len = 0",
+     concat!(""),
+     "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"),
+    ("SHA3_256ShortMsg.rsp Len = 24",
+     concat!("b053fa"),
+     "9d0ff086cd0ec06a682c51c094dc73abdc492004292344bd41b82a60498ccfdb"),
+    ("SHA3_256ShortMsg.rsp Len = 448",
+     concat!("00ff6c96b7aa3cf27d036cf20af7031434113252574bda9cf9244d85aef2593d3a7a83bff6be904b75164a1766828042",
+             "bc3f4f090d98a03d"),
+     "d000eafca34815783bed9b050c6901c97f2e77d4771a0ed724dd8f6ff1448791"),
+    ("SHA3_256ShortMsg.rsp Len = 1088",
+     concat!("56ea14d7fcb0db748ff649aaa5d0afdc2357528a9aad6076d73b2805b53d89e73681abfad26bee6c0f3d20215295f354",
+             "f538ae80990d2281be6de0f6919aa9eb048c26b524f4d91ca87b54c0c54aa9b54ad02171e8bf31e8d158a9f586e92ffc",
+             "e994ecce9a5185cc80364d50a6f7b94849a914242fcb73f33a86ecc83c3403630d20650ddb8cd9c4"),
+     "4beae3515ba35ec8cbd1d94567e22b0d7809c466abfbafe9610349597ba15b45"),
+    ("ACVP SHA3-256-2.0 tgId=1 tcId=843 len=24",
+     concat!("6779ed"),
+     "4c24caf4fb1b3848e0ad71867db6f2abf73eb0a2da0a670e34db3fdf90ab3a6f"),
+    ("ACVP SHA3-256-2.0 tgId=1 tcId=1191 len=1088",
+     concat!("905f3567fe5c083e28b34e8f651681f639daefadc9027e9928fc2240966bdf9dce5ede7adfd08cc6339ec63be2df59c5",
+             "3721c3705c09e86fd914388a233bddefee316ebedcb818fd4a4bb7b17258ae6186457c745acecf3c1dbb32f7ced612ea",
+             "5039939140e00ab3961e3e2b45052a0c0c066035262e2982c2ae9ee76cae1b8977fcb79d64ba67e7"),
+     "06054c18fcb8339d8b71cd028190ba878843f63f2b25e9a8d8d81e9424068aee"),
+];
+
+const SHAKE256_OFFICIAL: &[(&str, &str, &str)] = &[
+    ("ACVP SHAKE-256-1.0 tgId=1 tcId=24 len=24 outLen=256",
+     concat!("50840f"),
+     "2a607a4d7c2e39e090451db2f6d429e26ac536453810fb1b11198a4a4e7037c2"),
+    ("ACVP SHAKE-256-1.0 tgId=1 tcId=448 len=448 outLen=256",
+     concat!("d5b3c3662390b3b819f550a9033018e4b72127c69ec8c23904f58ce78809ff147666364cf2d60bb35a47a838c995d793",
+             "38339cb84233990c"),
+     "77ed2c0e0c1481e748ccb870697de2e707351ca526c7020f220bf63e434a0a5e"),
+    ("ACVP SHAKE-256-1.0 tgId=1 tcId=1148 len=0 outLen=256",
+     concat!(""),
+     "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"),
+];
+
+#[test]
+fn official_nist_vectors_all_implementations() {
+    for (case, msg, md) in SHA256_OFFICIAL {
+        let input = unhex_vec(msg);
+        assert_eq!(sha256_libcrux(&input), unhex(md), "libcrux {case}");
+        assert_eq!(sha256_rustcrypto(&input), unhex(md), "rustcrypto {case}");
+        assert_eq!(sha256_pq_bench(&input), unhex(md), "pq-bench {case}");
+    }
+    for (case, msg, md) in SHA3_256_OFFICIAL {
+        let input = unhex_vec(msg);
+        assert_eq!(sha3_256_libcrux(&input), unhex(md), "libcrux {case}");
+        assert_eq!(sha3_256_rustcrypto(&input), unhex(md), "rustcrypto {case}");
+    }
+    for (case, msg, md) in SHAKE256_OFFICIAL {
+        let input = unhex_vec(msg);
+        assert_eq!(shake256_32_libcrux(&input), unhex(md), "libcrux {case}");
+        assert_eq!(
+            shake256_32_rustcrypto(&input),
+            unhex(md),
+            "rustcrypto {case}"
         );
     }
 }

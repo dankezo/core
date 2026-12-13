@@ -245,3 +245,51 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn canonicalize_is_canonical_and_congruent() {
+        let a: u32 = kani::any();
+        let r = canonicalize(a);
+        assert!(r < P);
+        assert_eq!(r as u64, (a as u64) % P_U64);
+    }
+
+    #[kani::proof]
+    fn from_canonical_accepts_iff_canonical() {
+        let a: u32 = kani::any();
+        assert_eq!(from_canonical(a).is_some(), a < P);
+        if let Some(v) = from_canonical(a) {
+            assert_eq!(v, a);
+        }
+    }
+
+    #[kani::proof]
+    fn reduce_step_preserves_residue() {
+        let x: u64 = kani::any();
+        assert_eq!(reduce_step(x) % P_U64, x % P_U64);
+    }
+
+    #[kani::proof]
+    fn fast_reduce_full_u64_equals_mod() {
+        let x: u64 = kani::any();
+        let r = fast_reduce(x);
+        assert!(r < P);
+        assert_eq!(r as u64, x % P_U64);
+    }
+
+    #[kani::proof]
+    fn add_sub_neg_mul_canonical_and_exact() {
+        let a: u32 = kani::any();
+        let b: u32 = kani::any();
+        let (x, y) = (canonicalize(a) as u64, canonicalize(b) as u64);
+        assert_eq!(add(a, b) as u64, (x + y) % P_U64);
+        assert_eq!(sub(a, b) as u64, (x + P_U64 - y) % P_U64);
+        assert_eq!(neg(a) as u64, (P_U64 - x) % P_U64);
+        assert_eq!(mul(a, b) as u64, (x * y) % P_U64);
+        assert!(add(a, b) < P && sub(a, b) < P && neg(a) < P && mul(a, b) < P);
+    }
+}

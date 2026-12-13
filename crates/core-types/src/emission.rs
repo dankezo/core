@@ -47,3 +47,48 @@ pub fn cumulative_block_supply(height: BlockHeight) -> Amount {
     let rem_blocks = height % HALVING_INTERVAL;
     cumulative_epoch_supply(full_epochs) + rem_blocks * epoch_subsidy(full_epochs)
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn epoch_and_block_subsidy_bounded() {
+        let epoch: u64 = kani::any();
+        let height: u64 = kani::any();
+        assert!(epoch_subsidy(epoch) <= INITIAL_SUBSIDY);
+        assert!(block_subsidy(height) <= INITIAL_SUBSIDY);
+        if epoch >= TERMINAL_HALVING_EPOCH {
+            assert_eq!(epoch_subsidy(epoch), 0);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn cumulative_epoch_supply_capped() {
+        let epochs: u64 = kani::any();
+        assert!(cumulative_epoch_supply(epochs) <= MAX_SUPPLY_CAP);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn cumulative_block_supply_capped_and_monotone() {
+        let h1: u64 = kani::any();
+        let h2: u64 = kani::any();
+        assert!(cumulative_block_supply(h1) <= MAX_SUPPLY_CAP);
+        if h1 <= h2 {
+            assert!(cumulative_block_supply(h1) <= cumulative_block_supply(h2));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn cumulative_block_supply_single_step_recurrence() {
+        let h: u64 = kani::any();
+        kani::assume(h < u64::MAX);
+        assert_eq!(
+            cumulative_block_supply(h + 1),
+            cumulative_block_supply(h) + block_subsidy(h)
+        );
+    }
+}

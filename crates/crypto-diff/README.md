@@ -108,9 +108,12 @@ ACVP demo vector sets, `usnistgov/ACVP-Server` pinned at commit
   `tcId = 339` (len 4096).
 - `SHA3-256-2.0`: `tcId = 843` (len 24), `tcId = 1191` (len 1088).
 SHAKE256 rows come from the CAVP `shakebytetestvectors.zip` archive
-above, not ACVP: the only public ACVP SHAKE set is a sample set
-(`isSample = true`), which this harness deliberately does not cite as
-official coverage.
+above, not ACVP: where NIST publishes a legacy CAVP `.rsp` archive
+(SHA-2/SHA-3/SHAKE) this harness prefers it over an ACVP sample set
+(`isSample = true`). For post-2024 FIPS 205 NIST publishes no legacy
+CAVP archive, so the ACVP-Server sample sets below are the canonical
+public NIST KAT distribution for SLH-DSA and are used, labelled as
+sample/demo vectors, for that suite.
 
 Everything else in the KAT table is a repo-specific fixture: the
 all-`a` 136 / 144 / 176-byte header-length rows and the SHA3-256 /
@@ -133,14 +136,20 @@ section 8(b) coverage.
   SHA-256 of all six upstream files against pinned constants before
   extracting, and `tests/fixtures/slh_dsa_acvp.manifest.json` records
   the upstream hashes, the selection rules, the case counts
-  (4 keyGen / 8 sigGen / 12 sigVer) and the fixture SHA-256. The
+  (4 keyGen / 8 sigGen / 12 sigVer) and the fixture SHA-256, which a
+  test asserts against the committed fixture. Every sigGen case is
+  signed by both implementations against the expected bytes. The
   committed fixture is about 0.48 MiB instead of the roughly 67 MiB of
   raw upstream JSON, and CI runs fully offline. The upstream sets are
   ACVP sample sets (`isSample = true`): they are demo vectors, not a
   CAVP validation, and are labelled as such.
-- Cross-signing in both directions, deterministic and hedged.
-  Deterministic signatures must be byte-identical across the two
-  implementations, not merely cross-verifiable.
+- Cross-signing in both directions across multiple deterministic
+  keygen seeds, deterministic and hedged. Deterministic signatures
+  must be byte-identical across the two implementations, not merely
+  cross-verifiable, and hedged signatures fed the same opt_rand to
+  both signers must match byte-for-byte too. The workspace dev
+  profile raises opt-level only for this harness and its crypto
+  dependencies; debug-assertions and overflow-checks remain enabled.
 - `HashSLH-DSA`: fips205 exposes it natively; `slh-dsa` has no
   HashSLH-DSA API, so that side signs the FIPS 205 section 10.2.2
   message representative `M' = 0x01 || len(ctx) || ctx || OID || PH(M)`
@@ -150,7 +159,11 @@ section 8(b) coverage.
   SLH-DSA coverage, so none is claimed): single-bit flips across the
   `R` prefix, FORS signature and hypertree paths, mutated public key
   and message, truncated/overlong public key / secret key / signature
-  rejection without panics, context lengths 0 / 1 / 255 accepted and
-  256 rejected by both signers, pure vs HashSLH-DSA domain-separation
-  mismatch, and cross-`scheme_id` (`0x01` vs `0x02`) mismatch. Every
-  rejection must happen identically in both implementations.
+  rejection without panics (with a valid secret-key passing
+  control), context lengths 0 / 1 / 255 signed by both crates and
+  empty vs non-empty context mismatch rejected both ways, 256-byte
+  contexts rejected by both pure and HashSLH-DSA signers and
+  verifiers including signatures over the wrapped length framing,
+  pure vs HashSLH-DSA domain separation isolated to the single
+  domain byte, and cross-`scheme_id` (`0x01` vs `0x02`) mismatch.
+  Every rejection must happen identically in both implementations.

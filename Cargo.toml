@@ -18,7 +18,10 @@ repository = "https://github.com/post-quantum-reserve/core"
 # many minutes. Optimize only the crypto-diff harness crate and the
 # external implementations it exercises (#85); the other workspace
 # crates, including zero-dependency core-types and pq-bench, keep the
-# default dev profile.
+# default dev profile. Only opt-level is raised: debug-assertions and
+# overflow-checks stay enabled from [profile.dev], so the debug G3
+# run still exercises assertion and overflow paths in these packages
+# (it does not provide opt-level 0 codegen coverage for them).
 [profile.dev.package.crypto-diff]
 opt-level = 3
 

@@ -16,9 +16,10 @@
 //! adversarial suite below instead of a Wycheproof claim.
 //!
 //! Note on signing cost: 128s signing is slow in debug builds, so the
-//! suite signs as little as possible - ACVP sigGen cases sign with one
-//! implementation and verify with the other (the expected signature
-//! bytes pin both), and the adversarial cases reuse ACVP signatures.
+//! suite signs as little as possible - but every ACVP sigGen case is
+//! signed by both implementations against the expected bytes (verify
+//! alone never exercises SK.prf or the full signing path), and the
+//! adversarial cases reuse ACVP signatures where they can.
 
 use crypto_diff::slh_dsa::{sha2_128s, shake_128s, PK_LEN, SIG_LEN, SK_LEN};
 
@@ -132,13 +133,22 @@ fn acvp_siggen(scheme_id: u8) {
         let (sk, msg, ctx, want) = (unhex(sk), unhex(msg), unhex(ctx), unhex(sig));
         let pk = &sk[SK_LEN - PK_LEN..];
         if alg.is_empty() {
-            // Deterministic pure signing: slh-dsa must reproduce the
-            // ACVP signature byte-for-byte, fips205 must verify it.
-            let got = match sid {
-                0x01 => sha2_128s::sign_slh(&sk, &msg, &ctx, None),
-                _ => shake_128s::sign_slh(&sk, &msg, &ctx, None),
+            // Deterministic pure signing: BOTH implementations must
+            // reproduce the ACVP signature byte-for-byte. Verify-only
+            // coverage would never exercise fips205 SK.prf or its
+            // FORS/hypertree signing path.
+            let (got_slh, got_fips) = match sid {
+                0x01 => (
+                    sha2_128s::sign_slh(&sk, &msg, &ctx, None),
+                    sha2_128s::sign_fips(&sk, &msg, &ctx, false),
+                ),
+                _ => (
+                    shake_128s::sign_slh(&sk, &msg, &ctx, None),
+                    shake_128s::sign_fips(&sk, &msg, &ctx, false),
+                ),
             };
-            assert_eq!(got, want, "sigGen tg{tg} tc{tc}");
+            assert_eq!(got_slh, want, "sigGen tg{tg} tc{tc} slh-dsa");
+            assert_eq!(got_fips, want, "sigGen tg{tg} tc{tc} fips205");
             let ok = match sid {
                 0x01 => sha2_128s::verify_fips(pk, &msg, &ctx, &want),
                 _ => shake_128s::verify_fips(pk, &msg, &ctx, &want),
@@ -146,11 +156,18 @@ fn acvp_siggen(scheme_id: u8) {
             assert!(ok, "sigGen tg{tg} tc{tc} fips205 verify");
         } else {
             let (digest, oid) = prehash(alg, &msg);
-            let got = match sid {
-                0x01 => sha2_128s::hash_sign_both(&sk, &digest, &ctx, oid),
-                _ => shake_128s::hash_sign_both(&sk, &digest, &ctx, oid),
+            let (got, ok) = match sid {
+                0x01 => (
+                    sha2_128s::hash_sign_both(&sk, &digest, &ctx, oid),
+                    sha2_128s::hash_verify_both(pk, &digest, &ctx, oid, &want),
+                ),
+                _ => (
+                    shake_128s::hash_sign_both(&sk, &digest, &ctx, oid),
+                    shake_128s::hash_verify_both(pk, &digest, &ctx, oid, &want),
+                ),
             };
             assert_eq!(got, want, "sigGen preHash tg{tg} tc{tc} {alg}");
+            assert!(ok, "sigGen preHash tg{tg} tc{tc} {alg} hash verify");
         }
     }
 }
@@ -185,64 +202,54 @@ fn acvp_sigver_both_implementations() {
 }
 
 fn cross_signing(scheme_id: u8) {
-    // Deterministic seeds derived from the scheme id; keygen already
-    // asserts both implementations agree on (pk, sk).
-    let seed = [scheme_id; 16];
-    let (pk, sk) = match scheme_id {
-        0x01 => sha2_128s::keygen(&seed, &[0xA5; 16], &[0x5A; 16]),
-        _ => shake_128s::keygen(&seed, &[0xA5; 16], &[0x5A; 16]),
-    };
+    // Multiple deterministic keygen seeds per scheme (#85 requirement
+    // 4 says seeds, plural); keygen already asserts both
+    // implementations agree on (pk, sk) for each seed set.
     let msg = b"post-quantum-reserve cross-signing";
     let ctx = b"";
-    let (sig_slh, sig_fips) = match scheme_id {
-        0x01 => (
-            sha2_128s::sign_slh(&sk, msg, ctx, None),
-            sha2_128s::sign_fips(&sk, msg, ctx, false),
-        ),
-        _ => (
-            shake_128s::sign_slh(&sk, msg, ctx, None),
-            shake_128s::sign_fips(&sk, msg, ctx, false),
-        ),
-    };
-    // Deterministic SLH-DSA: independent implementations must produce
-    // the identical signature, and each must verify the other's.
-    assert_eq!(sig_slh, sig_fips, "deterministic signature divergence");
-    let (v1, v2) = match scheme_id {
-        0x01 => (
-            sha2_128s::verify_fips(&pk, msg, ctx, &sig_slh),
-            sha2_128s::verify_slh(&pk, msg, ctx, &sig_fips),
-        ),
-        _ => (
-            shake_128s::verify_fips(&pk, msg, ctx, &sig_slh),
-            shake_128s::verify_slh(&pk, msg, ctx, &sig_fips),
-        ),
-    };
-    assert!(v1 && v2, "cross-verification failed");
+    macro_rules! check_seed {
+        ($profile:ident, $seed:expr) => {{
+            let seed = [$seed; 16];
+            let (pk, sk) = $profile::keygen(&seed, &[0xA5 ^ $seed; 16], &[0x5A ^ $seed; 16]);
+            let sig_slh = $profile::sign_slh(&sk, msg, ctx, None);
+            let sig_fips = $profile::sign_fips(&sk, msg, ctx, false);
+            // Deterministic SLH-DSA: independent implementations must
+            // produce the identical signature, and each must verify
+            // the other's.
+            assert_eq!(sig_slh, sig_fips, "deterministic signature divergence");
+            assert!($profile::verify_fips(&pk, msg, ctx, &sig_slh));
+            assert!($profile::verify_slh(&pk, msg, ctx, &sig_fips));
 
-    // Hedged signing: different bytes, still cross-verifiable.
-    let (hedged_slh, hedged_fips) = match scheme_id {
-        0x01 => (
-            sha2_128s::sign_slh(&sk, msg, ctx, Some(&[0x11; 16])),
-            sha2_128s::sign_fips(&sk, msg, ctx, true),
-        ),
-        _ => (
-            shake_128s::sign_slh(&sk, msg, ctx, Some(&[0x11; 16])),
-            shake_128s::sign_fips(&sk, msg, ctx, true),
-        ),
-    };
-    assert_ne!(hedged_slh, sig_slh);
-    assert_ne!(hedged_fips, sig_fips);
-    let (v1, v2) = match scheme_id {
-        0x01 => (
-            sha2_128s::verify_fips(&pk, msg, ctx, &hedged_slh),
-            sha2_128s::verify_slh(&pk, msg, ctx, &hedged_fips),
-        ),
-        _ => (
-            shake_128s::verify_fips(&pk, msg, ctx, &hedged_slh),
-            shake_128s::verify_slh(&pk, msg, ctx, &hedged_fips),
-        ),
-    };
-    assert!(v1 && v2, "hedged cross-verification failed");
+            if $seed != scheme_id {
+                // Deterministic parity above covers the extra seeds;
+                // hedged parity runs on the first seed to bound the
+                // debug signing cost.
+            } else {
+                // Hedged signing with the SAME opt_rand fed to both
+                // signers must also be byte-identical, and must differ
+                // from the deterministic signature.
+                for opt_rand in [[0x11u8; 16], [0x22; 16], [$seed; 16]] {
+                    let hedged_slh = $profile::sign_slh(&sk, msg, ctx, Some(&opt_rand));
+                    let hedged_fips = $profile::sign_fips_hedged_opt_rand(&sk, msg, ctx, &opt_rand);
+                    assert_eq!(hedged_slh, hedged_fips, "hedged signature divergence");
+                    assert_ne!(hedged_slh, sig_slh);
+                    assert!($profile::verify_fips(&pk, msg, ctx, &hedged_slh));
+                    assert!($profile::verify_slh(&pk, msg, ctx, &hedged_fips));
+                }
+                // Seeded hedged fips205 signing cross-verifies too.
+                let hedged_seeded =
+                    $profile::sign_fips_seeded(&sk, msg, ctx, true, 0x85 ^ $seed as u64);
+                assert_ne!(hedged_seeded, sig_fips);
+                assert!($profile::verify_slh(&pk, msg, ctx, &hedged_seeded));
+            }
+        }};
+    }
+    for seed in [scheme_id, scheme_id ^ 0x3C, scheme_id ^ 0xC3] {
+        match scheme_id {
+            0x01 => check_seed!(sha2_128s, seed),
+            _ => check_seed!(shake_128s, seed),
+        }
+    }
 }
 per_scheme!(
     cross_signing_sha2_128s,
@@ -305,7 +312,16 @@ fn adversarial_bit_flips_rejected_identically() {
 fn malformed_lengths_rejected_without_panic() {
     for sid in [0x01u8, 0x02] {
         let (pk, msg, ctx, sig) = valid_pure_case(sid);
-        let sk = vec![0u8; SK_LEN];
+        // Valid 64-byte secret key from the ACVP keyGen vectors, so
+        // the sk length steps below have a passing control.
+        let sk = unhex(
+            ACVP_KEYGEN
+                .iter()
+                .find(|c| c.0 == sid)
+                .map(|c| c.6)
+                .unwrap(),
+        );
+        assert_eq!(sk.len(), SK_LEN);
         // Passing control: the unmodified case verifies in both
         // implementations, so every rejection below is attributable
         // to the single length changed in that step.
@@ -344,10 +360,15 @@ fn malformed_lengths_rejected_without_panic() {
             assert!(!a && !b, "scheme {sid:#04x} bad pk length accepted");
         }
 
-        // One length at a time: truncated sk, then overlong sk.
+        // Passing control for sk parsing, then one length at a
+        // time: empty, truncated, then overlong sk.
+        match sid {
+            0x01 => sha2_128s::parse_sk_accepts(&sk),
+            _ => shake_128s::parse_sk_accepts(&sk),
+        }
         let mut long_sk = sk.clone();
         long_sk.push(0);
-        for bad_sk in [&sk[..SK_LEN - 1], &long_sk[..]] {
+        for bad_sk in [&[][..], &sk[..SK_LEN - 1], &long_sk[..]] {
             match sid {
                 0x01 => sha2_128s::parse_sk_rejects(bad_sk),
                 _ => shake_128s::parse_sk_rejects(bad_sk),
@@ -385,27 +406,81 @@ fn ctx_boundaries(scheme_id: u8) {
         0x01 => sha2_128s::keygen(&seed, &seed, &seed),
         _ => shake_128s::keygen(&seed, &seed, &seed),
     };
-    // Empty contexts are covered by cross-signing and ACVP. Exercise
-    // both profiles here, keeping pk, message and signature fixed
-    // when varying the context given to each verifier.
     let ctx255 = [0xC7u8; 255];
     let ctx256 = [0xC7u8; 256];
     let wrong_ctx = [0xC8u8; 255];
     macro_rules! check_profile {
         ($profile:ident) => {{
-            let sig1 = $profile::sign_slh(&sk, b"ctx1", b"x", None);
-            assert!($profile::verify_fips(&pk, b"ctx1", b"x", &sig1));
-            assert!($profile::verify_slh(&pk, b"ctx1", b"x", &sig1));
-
-            let msg = b"ctx255";
-            let sig = $profile::sign_fips(&sk, msg, &ctx255, false);
-            assert!($profile::verify_slh(&pk, msg, &ctx255, &sig));
-            assert!($profile::verify_fips(&pk, msg, &ctx255, &sig));
-            $profile::sign_ctx_too_long_rejected(&sk, &ctx256);
-            for ctx in [&ctx256[..], &wrong_ctx[..]] {
-                assert!(!$profile::verify_slh(&pk, msg, ctx, &sig));
-                assert!(!$profile::verify_fips(&pk, msg, ctx, &sig));
+            // 0, 1 and 255-byte contexts signed by BOTH crates on
+            // the same inputs; deterministic signatures must match
+            // and cross-verify.
+            let msg = b"ctx-boundaries";
+            let mut sigs = Vec::new();
+            for ctx in [&b""[..], &b"x"[..], &ctx255[..]] {
+                let sig_slh = $profile::sign_slh(&sk, msg, ctx, None);
+                let sig_fips = $profile::sign_fips(&sk, msg, ctx, false);
+                assert_eq!(sig_slh, sig_fips, "ctx len {} divergence", ctx.len());
+                assert!($profile::verify_slh(&pk, msg, ctx, &sig_fips));
+                assert!($profile::verify_fips(&pk, msg, ctx, &sig_slh));
+                sigs.push(sig_slh);
             }
+            // Empty vs non-empty context mismatch, both directions:
+            // the consensus ctx = b"" signature must not verify
+            // under b"x" or &[0x00], and vice versa.
+            for ctx in [&b"x"[..], &[0x00u8][..]] {
+                assert!(!$profile::verify_slh(&pk, msg, ctx, &sigs[0]));
+                assert!(!$profile::verify_fips(&pk, msg, ctx, &sigs[0]));
+            }
+            assert!(!$profile::verify_slh(&pk, msg, b"", &sigs[1]));
+            assert!(!$profile::verify_fips(&pk, msg, b"", &sigs[1]));
+            // Wrong contents at 255 bytes, pk/msg/sig fixed.
+            assert!(!$profile::verify_slh(&pk, msg, &wrong_ctx, &sigs[2]));
+            assert!(!$profile::verify_fips(&pk, msg, &wrong_ctx, &sigs[2]));
+
+            // 256-byte context: both pure signers reject.
+            $profile::sign_ctx_too_long_rejected(&sk, &ctx256);
+
+            // Pure verifier 256-byte rejection, isolated: sign the
+            // wrapped framing M' = 0x00 || 0x00 || ctx256 || msg
+            // directly. It verifies as (msg' = ctx256 || msg,
+            // ctx = b"") in both implementations - the passing
+            // control - so rejection under (msg, ctx256) can only
+            // come from the |ctx| <= 255 check, not an M' mismatch.
+            let mut wrapped = vec![0x00, 0x00];
+            wrapped.extend_from_slice(&ctx256);
+            wrapped.extend_from_slice(msg);
+            let sig_wrap = $profile::sign_internal(&sk, &wrapped);
+            let mut control_msg = ctx256.to_vec();
+            control_msg.extend_from_slice(msg);
+            assert!($profile::verify_slh(&pk, &control_msg, b"", &sig_wrap));
+            assert!($profile::verify_fips(&pk, &control_msg, b"", &sig_wrap));
+            assert!(!$profile::verify_slh(&pk, msg, &ctx256, &sig_wrap));
+            assert!(!$profile::verify_fips(&pk, msg, &ctx256, &sig_wrap));
+
+            // HashSLH-DSA 256-byte context: signer rejects, and the
+            // verifier rejects even a signature over the wrapped
+            // framing M' = 0x01 || 0x00 || ctx256 || OID || digest
+            // (which the internal verifier accepts as control).
+            // A narrowing length cast would accept it here.
+            let (digest, oid) = prehash("SHA2-256", msg);
+            $profile::hash_sign_ctx_too_long_rejected(&sk, &ctx256, oid);
+            let mut wrapped_hash = vec![0x01, 0x00];
+            wrapped_hash.extend_from_slice(&ctx256);
+            wrapped_hash.extend_from_slice(oid);
+            wrapped_hash.extend_from_slice(&digest);
+            let sig_hash_wrap = $profile::sign_internal(&sk, &wrapped_hash);
+            assert!($profile::verify_internal(
+                &pk,
+                &wrapped_hash,
+                &sig_hash_wrap
+            ));
+            assert!(!$profile::hash_verify_both(
+                &pk,
+                &digest,
+                &ctx256,
+                oid,
+                &sig_hash_wrap
+            ));
         }};
     }
     match scheme_id {
@@ -422,40 +497,51 @@ per_scheme!(
 
 #[test]
 fn domain_and_scheme_mismatch_rejected() {
-    // Pure (0x00) vs HashSLH-DSA (0x01) domain separation, using the
-    // valid ACVP cases of each kind: each signature must fail under
-    // the other interface in both implementations.
+    // Pure (0x00) vs HashSLH-DSA (0x01) domain separation, isolated:
+    // the suffix after the context is byte-identical in both
+    // directions (pure msg = OID || PH(M)), so the domain byte is
+    // the ONLY differing byte in M'. A verifier that omitted or
+    // equated 0x00/0x01 would accept these.
     for sid in [0x01u8, 0x02] {
-        let (pk, msg, ctx, sig) = valid_pure_case(sid);
-        let (digest, oid) = prehash("SHA2-256", &msg);
-        let as_hash = match sid {
-            0x01 => sha2_128s::hash_verify_both(&pk, &digest, &ctx, oid, &sig),
-            _ => shake_128s::hash_verify_both(&pk, &digest, &ctx, oid, &sig),
-        };
-        assert!(
-            !as_hash,
-            "scheme {sid:#04x} pure sig accepted as HashSLH-DSA"
-        );
-
-        let pre = ACVP_SIGVER
-            .iter()
-            .find(|c| c.0 == sid && !c.3.is_empty() && c.8)
-            .unwrap();
-        let (pk2, msg2, ctx2, sig2) = (unhex(pre.4), unhex(pre.5), unhex(pre.6), unhex(pre.7));
-        let (a, b) = match sid {
-            0x01 => (
-                sha2_128s::verify_slh(&pk2, &msg2, &ctx2, &sig2),
-                sha2_128s::verify_fips(&pk2, &msg2, &ctx2, &sig2),
-            ),
-            _ => (
-                shake_128s::verify_slh(&pk2, &msg2, &ctx2, &sig2),
-                shake_128s::verify_fips(&pk2, &msg2, &ctx2, &sig2),
-            ),
-        };
-        assert!(
-            !a && !b,
-            "scheme {sid:#04x} HashSLH-DSA sig accepted as pure"
-        );
+        let seed = [sid ^ 0x5C; 16];
+        let ctx = b"domain";
+        let (digest, oid) = prehash("SHA2-256", b"domain-separation");
+        let mut suffix = oid.to_vec();
+        suffix.extend_from_slice(&digest);
+        macro_rules! check_domain {
+            ($profile:ident) => {{
+                let (pk, sk) = $profile::keygen(&seed, &seed, &seed);
+                // Pure signature over OID || PH(M): passes pure
+                // verify in both implementations (control), must
+                // fail HashSLH-DSA verify.
+                let pure_sig = $profile::sign_slh(&sk, &suffix, ctx, None);
+                assert!($profile::verify_slh(&pk, &suffix, ctx, &pure_sig));
+                assert!($profile::verify_fips(&pk, &suffix, ctx, &pure_sig));
+                assert!(
+                    !$profile::hash_verify_both(&pk, &digest, ctx, oid, &pure_sig),
+                    "scheme {sid:#04x} pure sig accepted as HashSLH-DSA"
+                );
+                // HashSLH-DSA signature: passes hash verify
+                // (control), must fail pure verify over the same
+                // suffix in both implementations.
+                let hash_sig = $profile::hash_sign_both(&sk, &digest, ctx, oid);
+                assert!($profile::hash_verify_both(
+                    &pk, &digest, ctx, oid, &hash_sig
+                ));
+                assert!(
+                    !$profile::verify_slh(&pk, &suffix, ctx, &hash_sig),
+                    "scheme {sid:#04x} HashSLH-DSA sig accepted as pure (slh-dsa)"
+                );
+                assert!(
+                    !$profile::verify_fips(&pk, &suffix, ctx, &hash_sig),
+                    "scheme {sid:#04x} HashSLH-DSA sig accepted as pure (fips205)"
+                );
+            }};
+        }
+        match sid {
+            0x01 => check_domain!(sha2_128s),
+            _ => check_domain!(shake_128s),
+        }
     }
     // Cross-scheme_id: hold pk, msg, ctx and sig fixed and change
     // only the verifier scheme. Each case first passes under its own
@@ -471,4 +557,19 @@ fn domain_and_scheme_mismatch_rejected() {
     assert!(shake_128s::verify_fips(&pk_b, &msg_b, &ctx_b, &sig_b));
     assert!(!sha2_128s::verify_slh(&pk_b, &msg_b, &ctx_b, &sig_b));
     assert!(!sha2_128s::verify_fips(&pk_b, &msg_b, &ctx_b, &sig_b));
+}
+
+#[test]
+fn acvp_fixture_matches_manifest_sha256() {
+    // The manifest pins fixture_sha256; assert it in cargo test so a
+    // fixture edit without a manifest update fails CI, not review.
+    let manifest = include_str!("fixtures/slh_dsa_acvp.manifest.json");
+    let want = manifest
+        .split("\"fixture_sha256\": \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("manifest fixture_sha256");
+    let digest = crypto_diff::sha256_libcrux(include_bytes!("fixtures/slh_dsa_acvp.rs"));
+    let got: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(got, want, "ACVP fixture SHA-256 vs manifest");
 }

@@ -491,7 +491,9 @@ mod kani_proofs {
         let proof = [[7u8; 32]; 4];
         let proof_len: usize = kani::any();
         kani::assume(proof_len <= 4);
-        let root = [9u8; 32];
+        // Symbolic root: a fixed root unreachable from stub_hash would make
+        // ok always false and the rejection assertions vacuous.
+        let root: [u8; 32] = kani::any();
         let ok = verify_domain_merkle_proof(
             stub_hash,
             b"leaf",

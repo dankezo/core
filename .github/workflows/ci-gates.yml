@@ -159,7 +159,7 @@ jobs:
         run: |
           git diff "$BASE_SHA"...HEAD -- crates/core-types > /tmp/pr.diff
           if [ -s /tmp/pr.diff ]; then
-            cargo mutants --in-diff /tmp/pr.diff -p core-types
+            cargo mutants --config .config/mutants.toml --in-diff /tmp/pr.diff -p core-types
           else
             echo "No core-types changes in PR diff; skipping."
           fi

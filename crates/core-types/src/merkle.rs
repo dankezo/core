@@ -483,7 +483,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(6)]
+    #[kani::unwind(36)]
     fn verify_domain_bounded_depth_rejections() {
         let leaf_index: u64 = kani::any();
         let leaf_count: u64 = kani::any();

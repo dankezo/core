@@ -126,7 +126,7 @@ jobs:
           cargo test --workspace --locked
           cargo test --workspace --locked --release
 
-g3b-kani:
+  g3b-kani:
     name: "G3b: Kani Bounded Model Checking (core-types)"
     runs-on: ubuntu-latest
     timeout-minutes: 30

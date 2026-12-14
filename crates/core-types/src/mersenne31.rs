@@ -323,4 +323,23 @@ mod kani_proofs {
         assert!(mul(a, b) < P);
         assert_eq!(mul(a, b) as u64, (x * y) % P_U64);
     }
+
+    // Companion to the small-operand harness above: the second operand is
+    // drawn from 9-bit windows at the canonical boundary and at the top of
+    // the `u32` range, so `canonicalize(b)` on non-canonical `b >= P` and
+    // 62-bit products are exercised while `b` keeps only 9 free bits.
+    #[kani::proof]
+    fn mul_canonical_and_exact_boundary_operand() {
+        let a: u32 = kani::any();
+        let offset: u8 = kani::any();
+        let high: bool = kani::any();
+        let b = if high {
+            u32::MAX - 255 + offset as u32
+        } else {
+            P - 128 + offset as u32
+        };
+        let (x, y) = (canonicalize(a) as u64, canonicalize(b) as u64);
+        assert!(mul(a, b) < P);
+        assert_eq!(mul(a, b) as u64, (x * y) % P_U64);
+    }
 }

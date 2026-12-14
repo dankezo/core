@@ -113,4 +113,19 @@ mod kani_proofs {
         let h: u64 = kani::any();
         assert!(cumulative_block_supply(h) <= MAX_SUPPLY_CAP);
     }
+
+    // Halving-boundary recurrence: heights are pinned to the last block of
+    // each epoch, so the `/` and `%` glue in `cumulative_block_supply` is
+    // checked across every epoch transition without symbolic division.
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn cumulative_block_supply_halving_boundary_recurrence() {
+        let e: u64 = kani::any();
+        kani::assume(e <= TERMINAL_HALVING_EPOCH + 1);
+        let h = e * HALVING_INTERVAL + (HALVING_INTERVAL - 1);
+        assert_eq!(
+            cumulative_block_supply(h + 1),
+            cumulative_block_supply(h) + block_subsidy(h)
+        );
+    }
 }
